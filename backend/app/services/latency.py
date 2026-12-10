@@ -5,6 +5,23 @@ import math
 from typing import Dict, List, Optional, Tuple
 from ping3 import ping
 
+from .resilience import retry_sync
+
+
+def ping_with_retry(
+    host: str,
+    timeout: float = 1.0,
+    retries: int = 2,
+    base_delay: float = 0.1,
+) -> Optional[float]:
+    """Send an ICMP ping with timeout and exponential backoff on transient socket errors."""
+    return retry_sync(
+        lambda: ping(host, timeout=timeout),
+        retries=retries,
+        base_delay=base_delay,
+        retry_exceptions=(OSError, TimeoutError),
+    )
+
 def calculate_jitter(latencies: List[float]) -> float:
     """
     Calculates jitter based on RFC 1889.
@@ -17,7 +34,12 @@ def calculate_jitter(latencies: List[float]) -> float:
     diffs = [abs(latencies[i] - latencies[i-1]) for i in range(1, len(latencies))]
     return sum(diffs) / len(diffs)
 
-def ping_host(host: str = "8.8.8.8", count: int = 5) -> Tuple[Optional[float], Optional[float], float]:
+def ping_host(
+    host: str = "8.8.8.8",
+    count: int = 5,
+    timeout: float = 1.0,
+    retries: int = 0,
+) -> Tuple[Optional[float], Optional[float], float]:
     """
     Pings a host multiple times.
     Returns: (average_latency_ms, jitter_ms, packet_loss_percentage)
@@ -28,7 +50,11 @@ def ping_host(host: str = "8.8.8.8", count: int = 5) -> Tuple[Optional[float], O
     for _ in range(count):
         try:
             # ping returns response time in seconds, or None if timed out / unreachable
-            response_time = ping(host, timeout=1.0)
+            response_time = (
+                ping_with_retry(host, timeout=timeout, retries=retries)
+                if retries > 0
+                else ping(host, timeout=timeout)
+            )
             if response_time is not None:
                 # Convert seconds to milliseconds
                 latencies.append(response_time * 1000)

@@ -50,6 +50,25 @@ def test_asgi_middleware_cors_enforcement(client):
     assert response.headers.get("access-control-allow-origin") in ["*", "http://localhost:3000"]
 
 
+def test_health_endpoint_ok(client):
+    response = client.get("/health")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "healthy"
+    assert data["database"] == "ok"
+    assert "telemetry_loop" in data
+    assert "uptime_seconds" in data
+
+
+def test_health_endpoint_unhealthy_db(client, db_session):
+    with patch.object(db_session, "execute", side_effect=Exception("database unavailable")):
+        response = client.get("/health")
+        assert response.status_code == 503
+        data = response.json()
+        assert data["status"] == "unhealthy"
+        assert data["database"] == "error"
+
+
 def test_metrics_endpoint(client):
     response = client.get("/metrics")
     assert response.status_code == 200

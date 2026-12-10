@@ -131,3 +131,23 @@ We analyzed the architecture using the Microsoft **STRIDE** threat modeling fram
 * **D (Denial of Service):** Addressed by capping concurrent sockets to a strict `asyncio.Semaphore(100)` to prevent host file descriptor exhaustion.
 * **E (Elevation of Privilege):** Mitigated by running the uvicorn service under a dedicated, restricted daemon manager rather than open-root execution.
 
+---
+
+## Infrastructure as Code (Terraform)
+
+The AWS static frontend stack (S3 bucket, CloudFront distribution with Origin Access Control, and scoped S3 bucket policy) is defined declaratively under [`infra/terraform/`](infra/terraform/README.md) using a reusable `static_frontend` module and an S3 + DynamoDB remote state backend.
+
+> **One-time backend bootstrap:** Before the first `terraform init`, create the S3 state bucket and DynamoDB lock table (`LockID` string hash key) as documented in [`infra/terraform/README.md`](infra/terraform/README.md).
+
+```bash
+cd infra/terraform
+cp terraform.tfvars.example terraform.tfvars   # set your globally unique bucket_name
+
+terraform init                               # initialize providers and S3+DynamoDB remote backend
+terraform plan -var-file="terraform.tfvars"  # preview infrastructure changes safely
+terraform apply -var-file="terraform.tfvars" # create or update AWS S3/CloudFront resources
+terraform destroy -var-file="terraform.tfvars" # tear down Terraform-managed AWS resources
+```
+
+Pull requests to `main` automatically trigger a `terraform` CI job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) that runs `terraform fmt -check -recursive`, `terraform validate`, and (when AWS credentials are configured in repository secrets) `terraform plan` without applying changes.
+

@@ -1,0 +1,40 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: telemetry-auditor-alerts
+  labels:
+    app: telemetry-backend
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: telemetry-auditor.rules
+      rules:
+        - alert: TelemetryBackendDown
+          expr: up{job="telemetry-backend"} == 0
+          for: 1m
+          labels:
+            severity: critical
+            service: telemetry-backend
+          annotations:
+            summary: "Telemetry backend target is down"
+            description: "Prometheus scrape target for telemetry-backend has been unreachable for more than 1 minute."
+
+        - alert: TelemetryBackendCrashLooping
+          expr: increase(kube_pod_container_status_restarts_total{pod=~"telemetry-backend.*"}[15m]) >= 3
+          for: 2m
+          labels:
+            severity: warning
+            service: telemetry-backend
+          annotations:
+            summary: "Telemetry backend pod is crash-looping"
+            description: "Pod {{ $labels.pod }} restarted {{ $value }} times in the last 15 minutes."
+
+        - alert: TelemetryHealthProbeFailing
+          expr: probe_success{job="telemetry-health-probe"} == 0
+          for: 1m
+          labels:
+            severity: critical
+            service: telemetry-backend
+          annotations:
+            summary: "GET /health probe returning non-200"
+            description: "Blackbox /health probe for telemetry-backend failed for over 1 minute; verify SQLite connectivity and disk capacity."

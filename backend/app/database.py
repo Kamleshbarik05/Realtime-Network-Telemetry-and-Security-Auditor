@@ -7,8 +7,11 @@ from sqlalchemy.orm import sessionmaker
 DATABASE_URL = "sqlite:///./network_analyzer.db"
 
 # Create database engine.
-# connect_args={"check_same_thread": False} is required only for SQLite
-engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
+# check_same_thread=False and busy timeout=10.0 prevent transient SQLite lock failures
+engine = create_engine(
+    DATABASE_URL,
+    connect_args={"check_same_thread": False, "timeout": 10.0},
+)
 
 # Create a SessionLocal class. Each instance of SessionLocal will be a database session.
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)

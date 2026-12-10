@@ -1,0 +1,4 @@
+aws_region             = "ap-south-1"
+bucket_name            = "telemetry-kamlesh-barik"
+environment            = "prod"
+cloudfront_price_class = "PriceClass_100"
