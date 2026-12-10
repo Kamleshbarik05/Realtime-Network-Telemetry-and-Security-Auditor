@@ -33,6 +33,21 @@ jobs:
           python -m pytest --cov=app --cov-report=term-missing --cov-fail-under=70 tests/
         working-directory: backend
 
+      - name: Service Health Check Alert Gate (/health)
+        working-directory: backend
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 &
+          SERVER_PID=$!
+          trap "kill $SERVER_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 15); do
+            if BODY=$(curl -fsS http://127.0.0.1:8000/health 2>/dev/null); then
+              python -c "import json, sys; data = json.loads(sys.argv[1]); assert data.get('status') == 'healthy'" "$BODY" && exit 0
+            fi
+            sleep 1
+          done
+          echo "ALERT: /health endpoint did not report healthy status within 15s."
+          exit 1
+
   frontend:
     name: Frontend Build (Node 20)
     runs-on: ubuntu-latest
@@ -83,3 +98,47 @@ jobs:
           pip install semgrep
           semgrep scan --config auto --exclude="venv" --exclude="legacy"
         continue-on-error: true
+
+  terraform:
+    name: Terraform Validate & Plan (PR Only)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/terraform
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+
+      - name: Terraform Format Check
+        run: terraform fmt -check -recursive
+
+      - name: Terraform Init (Validation Mode)
+        run: terraform init -backend=false
+
+      - name: Terraform Validate
+        run: terraform validate
+
+      - name: Configure AWS Credentials (if configured)
+        if: ${{ secrets.AWS_ACCESS_KEY_ID != '' && secrets.AWS_SECRET_ACCESS_KEY != '' }}
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ap-south-1
+
+      - name: Terraform Init & Plan (No Apply)
+        if: ${{ secrets.AWS_ACCESS_KEY_ID != '' && secrets.AWS_SECRET_ACCESS_KEY != '' }}
+        run: |
+          terraform init -input=false
+          terraform plan -input=false -no-color
+
+      - name: Skip Live Plan Notice
+        if: ${{ secrets.AWS_ACCESS_KEY_ID == '' || secrets.AWS_SECRET_ACCESS_KEY == '' }}
+        run: echo "AWS credentials not configured in repository secrets; skipped remote backend init and terraform plan."

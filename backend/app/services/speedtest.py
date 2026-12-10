@@ -4,6 +4,8 @@ import asyncio
 import speedtest
 from typing import Dict
 
+from .resilience import retry_async
+
 def run_speedtest_sync() -> Dict[str, float]:
     """
     Synchronous blocking function that connects to Speedtest.net,
@@ -34,11 +36,19 @@ def run_speedtest_sync() -> Dict[str, float]:
         "ping_ms": round(ping_ms, 2)
     }
 
-async def run_speedtest_async() -> Dict[str, float]:
+async def run_speedtest_async(
+    timeout: float = 30.0,
+    retries: int = 2,
+    base_delay: float = 0.5,
+) -> Dict[str, float]:
     """
-    Asynchronous wrapper. Offloads the heavy blocking speedtest
-    calculation to a separate thread in the background, keeping
-    the FastAPI event loop fully responsive.
+    Asynchronous wrapper with per-attempt timeout and exponential backoff retries.
+    Offloads the blocking speedtest call to a worker thread so the event loop stays responsive.
     """
-    # asyncio.to_thread runs the synchronous function in a separate thread pool
-    return await asyncio.to_thread(run_speedtest_sync)
+    return await retry_async(
+        lambda: asyncio.to_thread(run_speedtest_sync),
+        retries=retries,
+        base_delay=base_delay,
+        timeout=timeout,
+        retry_exceptions=(asyncio.TimeoutError, OSError, ConnectionError, RuntimeError),
+    )

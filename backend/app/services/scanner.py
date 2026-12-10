@@ -37,9 +37,12 @@ async def scan_single_port(ip: str, port: int, semaphore: asyncio.Semaphore, tim
             # 2. If it connects, port is OPEN. Measure Round Trip Time (RTT).
             rtt = (time.time() - start_time) * 1000
             
-            # 3. Clean up the socket connection
+            # 3. Clean up the socket connection with bounded teardown timeout
             writer.close()
-            await writer.wait_closed()
+            try:
+                await asyncio.wait_for(writer.wait_closed(), timeout=timeout)
+            except asyncio.TimeoutError:
+                pass
             
             return {
                 "port": port,

@@ -45,7 +45,7 @@ class NetworkTelemetry(TelemetrySource):
         from .latency import ping_host
         
         target_host = os.getenv("PING_TARGET_HOST", "8.8.8.8")
-        latency, jitter, packet_loss = ping_host(target_host, count=3)
+        latency, jitter, packet_loss = ping_host(target_host, count=3, timeout=1.0, retries=2)
         bandwidth, interfaces = get_bandwidth_usage(interval=1.0)
         
         return {

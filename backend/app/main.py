@@ -8,6 +8,8 @@ import time
 from typing import List, Optional
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Depends, Query, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 from dotenv import load_dotenv
 
@@ -19,6 +21,7 @@ from .services.bandwidth import get_bandwidth_usage
 from .services.scanner import scan_target_ports
 from .services.sniffer import global_sniffer
 from .services.speedtest import run_speedtest_async
+from .services.resilience import commit_with_retry
 
 # Import Strategy & Observer Pattern components
 from .services.telemetry_pipeline import (
@@ -159,7 +162,7 @@ async def telemetry_background_loop():
                     alert_msg = f"High network latency: {latency} ms."
                     alert = SystemAlert(alert_type="latency", message=alert_msg, severity="WARNING")
                     db.add(alert)
-                    db.commit()
+                    commit_with_retry(db)
                     db.refresh(alert)
                     active_alerts.append(alert)
 
@@ -167,9 +170,9 @@ async def telemetry_background_loop():
                     alert_msg = f"Critical packet loss: {packet_loss}%."
                     alert = SystemAlert(alert_type="packet_loss", message=alert_msg, severity="CRITICAL")
                     db.add(alert)
-                    db.commit()
+                    commit_with_retry(db)
                     db.refresh(alert)
-                db.commit()
+                commit_with_retry(db)
 
                 # Keep database size bounded by pruning latency logs older than 12 hours
                 # and alerts/warnings older than 3 days
@@ -180,7 +183,7 @@ async def telemetry_background_loop():
                     
                     cutoff_alerts = datetime.utcnow() - timedelta(days=3)
                     db.query(SystemAlert).filter(SystemAlert.timestamp < cutoff_alerts).delete()
-                    db.commit()
+                    commit_with_retry(db)
                 except Exception as prune_err:
                     print(f"[BACKGROUND TASK] Prune Error: {prune_err}")
 
@@ -256,6 +259,34 @@ async def shutdown_event():
 
 # --- REST API Endpoints ---
 
+@app.get("/health")
+def health_check(db: Session = Depends(get_db)):
+    """
+    Liveness and readiness probe endpoint verifying database connectivity
+    and telemetry background loop state.
+    """
+    loop_running = background_task is not None and not background_task.done()
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "unhealthy",
+                "database": "error",
+                "telemetry_loop": "running" if loop_running else "stopped",
+                "uptime_seconds": round(metrics_tracker.get_uptime(), 2),
+            },
+        )
+
+    return {
+        "status": "healthy",
+        "database": "ok",
+        "telemetry_loop": "running" if loop_running else "stopped",
+        "uptime_seconds": round(metrics_tracker.get_uptime(), 2),
+    }
+
+
 @app.get("/metrics")
 def get_performance_metrics():
     """
@@ -301,9 +332,11 @@ async def trigger_speedtest(db: Session = Depends(get_db), _ = Depends(verify_ap
             ping_ms=results["ping_ms"]
         )
         db.add(db_result)
-        db.commit()
+        commit_with_retry(db)
         db.refresh(db_result)
         return db_result
+    except asyncio.TimeoutError:
+        raise HTTPException(status_code=504, detail="Speed test timed out.")
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Speed test failed: {str(e)}")
 
@@ -327,7 +360,10 @@ async def run_port_scan(ip: str, ports: Optional[str] = Query(None), _ = Depends
             raise HTTPException(status_code=400, detail="Ports must be comma-separated integers.")
     
     start_time = time.time()
-    results = await scan_target_ports(ip, ports_list)
+    try:
+        results = await asyncio.wait_for(scan_target_ports(ip, ports_list), timeout=60.0)
+    except asyncio.TimeoutError:
+        raise HTTPException(status_code=504, detail="Port scan timed out.")
     duration = time.time() - start_time
     
     # Update metrics tracker dynamically
