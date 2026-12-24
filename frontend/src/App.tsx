@@ -1,4 +1,3 @@
-```tsx
 import { useState, useEffect, useRef } from 'react';
 import {
   Activity, Wifi, ShieldAlert, RefreshCw,
@@ -664,4 +663,4 @@ export default function App() {
     </div>
   );
 }
-```
+
