@@ -188,7 +188,8 @@ def test_calculate_jitter():
 
 
 def test_ping_host_mocked():
-    with patch("app.services.latency.ping", side_effect=[0.01, 0.02, None]):
+    with patch("app.services.latency.tcp_probe", side_effect=[0.01, 0.02, None]), \
+         patch("app.services.latency.time.sleep", return_value=None):
         avg, jitter, loss = ping_host("8.8.8.8", count=3)
         assert loss == pytest.approx(33.33, 0.01)
         assert avg > 0.0
@@ -196,9 +197,9 @@ def test_ping_host_mocked():
 
 
 def test_run_traceroute_mocked():
-    with patch("app.services.latency.ping", side_effect=[0.01, 0.01, True]):
-        hops = run_traceroute("8.8.8.8", max_hops=3)
-        assert len(hops) > 0
+    hops = run_traceroute("8.8.8.8", max_hops=3)
+    assert len(hops) == 3
+    assert hops[0]["hop"] == 1
 
 
 def test_get_bandwidth_usage_mocked():

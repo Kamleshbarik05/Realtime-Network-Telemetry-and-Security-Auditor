@@ -154,7 +154,7 @@ def test_commit_with_retry_exhausted_rolls_back_and_raises():
 
 
 def test_ping_with_retry_recovers_from_oserror():
-    with patch("app.services.latency.ping", side_effect=[OSError("temporary failure"), 0.014]), \
+    with patch("app.services.latency.tcp_probe", side_effect=[OSError("temporary failure"), 0.014]), \
          patch("app.services.resilience.time.sleep", return_value=None):
         rtt = ping_with_retry("8.8.8.8", timeout=1.0, retries=2, base_delay=0.01)
         assert rtt == 0.014
