@@ -1,4 +1,4 @@
-```python
+
 import time
 import socket
 from typing import Dict, List, Optional, Tuple
@@ -132,4 +132,4 @@ def run_traceroute(
         {"hop": i, "ip": "*", "rtt_ms": None}
         for i in range(1, max_hops + 1)
     ]
-```
+
