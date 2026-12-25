@@ -1,9 +1,27 @@
-
 import time
 import socket
 from typing import Dict, List, Optional, Tuple
 
 from .resilience import retry_sync
+
+
+def _tcp_probe(
+    host: str,
+    timeout: float = 1.0,
+) -> float:
+    """
+    Measure TCP connection time to port 443.
+
+    Raises OSError or TimeoutError when the connection fails.
+    Returns latency in seconds.
+    """
+    start = time.perf_counter()
+
+    with socket.create_connection(
+        (host, 443),
+        timeout=timeout,
+    ):
+        return time.perf_counter() - start
 
 
 def tcp_probe(
@@ -12,20 +30,13 @@ def tcp_probe(
 ) -> Optional[float]:
     """
     Measure TCP connection time to port 443.
+
     Returns latency in seconds, or None if connection fails.
     """
-    start = time.perf_counter()
-
     try:
-        with socket.create_connection(
-            (host, 443),
-            timeout=timeout,
-        ):
-            return time.perf_counter() - start
-
+        return _tcp_probe(host, timeout)
     except (OSError, TimeoutError):
         return None
-
 
 def ping_with_retry(
     host: str,
@@ -34,20 +45,33 @@ def ping_with_retry(
     base_delay: float = 0.1,
 ) -> Optional[float]:
     """
-    Compatibility function for existing tests.
-    Measures TCP connection latency in seconds.
-    """
-    return retry_sync(
-        lambda: tcp_probe(host, timeout),
-        retries=retries,
-        base_delay=base_delay,
-        retry_exceptions=(OSError, TimeoutError),
-    )
+    Measure TCP latency with retries.
 
+    Retries temporary connection failures and returns None
+    if all attempts fail.
+    """
+    def probe():
+        result = tcp_probe(host, timeout)
+
+        if result is None:
+            raise OSError("TCP connection failed")
+
+        return result
+
+    try:
+        return retry_sync(
+            probe,
+            retries=retries,
+            base_delay=base_delay,
+            retry_exceptions=(OSError, TimeoutError),
+        )
+    except (OSError, TimeoutError):
+        return None
 
 def calculate_jitter(latencies: List[float]) -> float:
     """
     Calculate average absolute difference between consecutive latencies.
+
     Values are in milliseconds.
     """
     if len(latencies) < 2:
@@ -75,8 +99,9 @@ def ping_host(
         jitter_ms,
         connection_failure_percentage
 
-    Note: The third value is TCP connection failure percentage,
-    not ICMP packet loss.
+    Note:
+        The third value represents TCP connection failure percentage,
+        not ICMP packet loss.
     """
     if count <= 0:
         raise ValueError("count must be greater than zero")
@@ -126,10 +151,13 @@ def run_traceroute(
 ) -> List[Dict]:
     """
     Traceroute is unavailable through this TCP-only implementation.
+
     Returns placeholder hop entries.
     """
+    if max_hops <= 0:
+        return []
+
     return [
         {"hop": i, "ip": "*", "rtt_ms": None}
         for i in range(1, max_hops + 1)
     ]
-
